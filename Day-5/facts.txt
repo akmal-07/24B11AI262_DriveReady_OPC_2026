@@ -1,0 +1,19 @@
+MandiMitra — 18 facts (one fact per line / chunk for ChromaDB RAG)
+1. Pickup only. We do not deliver. Pickup places: Tirupati, Chittoor, Madanapalle.
+2. Pickup hours: Monday to Saturday 7 am to 12 pm, Sunday 7 am to 10 am (morning harvest pickup).
+3. Minimum order is 10 kg per crop.
+4. Payment is UPI on delivery at pickup. No advance for orders under Rs 5,000.
+5. Orders above Rs 5,000 need a 50 percent advance by UPI before pickup.
+6. Cancellation is free up to 12 hours before pickup. After that, the advance is not refunded.
+7. Prices change daily by mandi. Quote only today's price from the price tool, never tomorrow's price.
+8. The hard floor price is the lowest the owner will sell at. Below the floor, the agent must refuse politely.
+9. A bid between the floor and the target price gets a counter-offer at the midpoint price.
+10. For 50 kg or more of tomato, the agent may offer a bundle: 20 kg onion at the floor price.
+11. Tomato is graded by eye at pickup: ripe red, firm, no soft spots. The buyer checks the crates at pickup.
+12. Onion is sold by weight in 10 kg bags. Banana is sold by weight in 12 kg boxes.
+13. Stock is counted every morning after harvest. If stock runs out, the agent must say so and offer the next day.
+14. Bulk orders of 100 kg or more need the owner's approval before the price is confirmed.
+15. The owner approves every order before it is saved or invoiced. Nothing is confirmed without approval.
+16. The mandis we track are Madanapalle, Tirupati and Chittoor. MandiPredict gives a 7-day price forecast.
+17. In Telugu, buyers often say "kavali" (I want), "rate enti" (what is the rate), "repu" (tomorrow).
+18. If a question is not in these facts, the agent must say "I'll check with the owner" and not invent an answer.
