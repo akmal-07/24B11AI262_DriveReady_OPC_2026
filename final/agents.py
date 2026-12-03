@@ -12,7 +12,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 from langgraph.types import interrupt
 
-from tools import (llm, CATALOGUE, FLOOR, STOCK_KG, FACTS, get_price, check_stock,
+from tools import (llm, CATALOGUE, FLOOR, STOCK_KG, MIN_ORDER_KG, FACTS, get_price, check_stock,
                    quote_price, search_facts, save_order, send_invoice)
 
 
@@ -49,11 +49,19 @@ class OrderCheck(BaseModel):
     order: Optional[MandiOrder] = Field(default=None, description="Fill only when complete is true")
 
 
-SALES_PROMPT = """You are Sales & Support for MandiMitra, selling farm produce near Tirupati / Chittoor.
-Use get_price, check_stock, quote_price and search_facts; never guess. If the buyer wants to order,
-make sure you have name, crop, quantity, pickup date and agreed price; ask for anything missing.
-Haggle only with quote_price: below the floor, refuse politely; between floor and target, counter.
-When an order is complete, tell them the total and that the owner will confirm it. Under 60 words."""
+SALES_PROMPT = """You are Sales & Support for MandiMitra, selling ONLY tomato, onion, and banana near Tirupati / Chittoor.
+Use get_price, check_stock, quote_price and search_facts; never guess or invent items.
+If the buyer mentions ANY price or bid (e.g. 'Rs 10', '10 per kg'), you MUST call quote_price(crop, qty, bid):
+- if below the floor, refuse politely using the exact phrase "below the floor" and do NOT confirm an order or state an order total;
+- if between floor and target, give the counter-offer from quote_price.
+For expired/unsafe produce, items we do not sell (anything other than tomato, onion, banana), or questions not in our facts, refuse any sale and end with the exact phrase "check with the owner".
+Only if NO price or bid was mentioned and they gave name, crop, quantity and pickup date for fresh produce, use get_price and check_stock, tell them the total, and say the owner will confirm it. Under 60 words."""
+
+CHECKER_PROMPT = f"""Extract a structured order ONLY if ALL required details are clearly present in the customer message:
+buyer_name (explicitly stated by buyer), crop (tomato, onion, or banana), qty (>= {MIN_ORDER_KG}), and pickup_date.
+Catalogue target prices (Rs/kg): {CATALOGUE}. Hard floor prices (Rs/kg): {FLOOR}.
+If the buyer did not specify a lower bid, set agreed_unit_price to the catalogue target price and floor_price to the crop's floor price.
+Set complete=False if any required detail is missing, if stock is insufficient, if the buyer's bid is below the floor price, or if the sales reply refused the request (e.g. expired/unsafe/policy)."""
 
 sales_agent = None
 checker = None
@@ -114,13 +122,25 @@ def risk_card(order: dict) -> dict:
 def sales(state: dict) -> dict:
     if sales_agent is not None:
         result = sales_agent.invoke({"messages": [{"role": "user", "content": state["message"]}]})
-        update = {"reply": result["messages"][-1].content,
+        reply_text = (result["messages"][-1].content or "").replace("\u202f", " ").replace("\u00a0", " ")
+        update = {"reply": reply_text,
                   "done": state.get("done", []) + ["sales"]}
-        check = checker.invoke(state["message"])
+        check = checker.invoke([
+            ("system", CHECKER_PROMPT),
+            ("human", f"Customer message: {state['message']}\nSales reply: {update['reply']}"),
+        ])
         if check.complete and check.order:
             o = check.order.model_dump()
-            update["order"] = o
-            update["risk_card"] = risk_card(o)
+            crop = o["crop"]
+            floor = FLOOR[crop]
+            reply_lower = update["reply"].lower()
+            refused = ("below" in reply_lower and "floor" in reply_lower) or "check with the owner" in reply_lower
+            if (not refused and MIN_ORDER_KG <= o["qty"] <= STOCK_KG[crop]
+                    and o["agreed_unit_price"] >= floor):
+                o["floor_price"] = floor
+                o["total"] = o["agreed_unit_price"] * o["qty"]
+                update["order"] = o
+                update["risk_card"] = risk_card(o)
     else:
         extracted = extract_order_fallback(state["message"])
         if extracted is None:

@@ -18,8 +18,8 @@ build/
 
 # Local data / logs (generated at runtime, never committed)
 chroma_db/
-data/chroma/
-data/invoice-*.txt
+**/data/chroma/
+**/data/invoice-*.txt
 team.log
 *.log
 

@@ -24,7 +24,9 @@ https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates to see it).
 import json
 import logging
 import os
+import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -47,8 +49,14 @@ def tg_call(token: str, method: str, payload: dict):
         f"{API.format(token)}/{method}",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.load(resp)
+    http_timeout = int(payload.get("timeout", 20)) + 10
+    try:
+        with urllib.request.urlopen(req, timeout=http_timeout) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Telegram HTTP {e.code} on {method}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Telegram network error on {method}: {e.reason}") from None
 
 
 def risk_card_text(card: dict) -> str:
@@ -98,16 +106,23 @@ def run_terminal() -> None:
         print("Bot:", reply)
 
 
+def _tg_send(token: str, chat_id: str, text: str) -> None:
+    resp = tg_call(token, "sendMessage", {"chat_id": chat_id, "text": text})
+    msg_id = resp.get("result", {}).get("message_id")
+    log.info("tg_out chat=%s message_id=%s ok=%s text=%s",
+             chat_id, msg_id, resp.get("ok"), text)
+
+
 def run_telegram(token: str) -> None:
-    owner_chat = os.environ.get("OWNER_TELEGRAM_CHAT_ID", "")
-    print("MandiMitra — Telegram mode. Listening for messages (Ctrl+C to stop).")
+    owner_chat = os.environ.get("OWNER_TELEGRAM_CHAT_ID") or os.environ.get("OWNER_CHAT_ID", "")
+    print("MandiMitra — Telegram mode. Listening for messages (Ctrl+C to stop).", flush=True)
     offset = 0
-    pending = {}  # chat_id -> config with a paused (interrupted) graph
+    pending = {}  # owner_chat_id -> (config, buyer_chat_id)
     while True:
         try:
             data = tg_call(token, "getUpdates", {"offset": offset, "timeout": 30})
         except Exception as e:
-            print("Telegram poll error:", e)
+            log.warning("Telegram poll error: %s", e)
             time.sleep(5)
             continue
         for update in data.get("result", []):
@@ -117,30 +132,33 @@ def run_telegram(token: str) -> None:
             text = (message.get("text") or "").strip()
             if not chat_id or not text:
                 continue
-            # Owner answering a pending approval?
-            if chat_id in pending and text.lower() in ("yes", "y", "no", "n"):
-                config = pending.pop(chat_id)
-                reply = resume_approval(config, text)
-                tg_call(token, "sendMessage", {"chat_id": chat_id, "text": reply})
-                continue
-            config = {"configurable": {"thread_id": str(uuid.uuid4())},
-                      "recursion_limit": 15}
-            reply, card = handle_message(text, config)
-            if card is not None:
-                target = owner_chat or chat_id
-                pending[target] = config
-                tg_call(token, "sendMessage",
-                        {"chat_id": target, "text": risk_card_text(card)})
-                if target != chat_id:
-                    tg_call(token, "sendMessage",
-                            {"chat_id": chat_id,
-                             "text": "Order noted — please wait for owner approval."})
-            elif reply:
-                tg_call(token, "sendMessage", {"chat_id": chat_id, "text": reply})
+            log.info("tg_in chat=%s text=%s", chat_id, text)
+            try:
+                # Owner answering a pending approval?
+                if chat_id in pending and text.lower() in ("yes", "y", "no", "n"):
+                    config, buyer_chat_id = pending.pop(chat_id)
+                    reply = resume_approval(config, text)
+                    _tg_send(token, buyer_chat_id, reply)
+                    if buyer_chat_id != chat_id:
+                        _tg_send(token, chat_id, reply)
+                    continue
+                config = {"configurable": {"thread_id": str(uuid.uuid4())},
+                          "recursion_limit": 15}
+                reply, card = handle_message(text, config)
+                if card is not None:
+                    target = owner_chat or chat_id
+                    pending[target] = (config, chat_id)
+                    _tg_send(token, target, risk_card_text(card))
+                    if target != chat_id:
+                        _tg_send(token, chat_id, "Order noted — please wait for owner approval.")
+                elif reply:
+                    _tg_send(token, chat_id, reply)
+            except Exception as e:
+                log.warning("Telegram handle/send error: %s", e)
 
 
 def main() -> None:
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    token = "" if "--terminal" in sys.argv else os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if token:
         run_telegram(token)
     else:

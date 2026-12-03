@@ -24,6 +24,9 @@ try:
 except ImportError:
     pass  # python-dotenv not installed: keys are read from the environment instead
 
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_DATA_DIR = os.path.join(_BASE_DIR, "data")
+
 CATALOGUE = {"tomato": 18, "onion": 28, "banana": 35}  # sample Rs/kg
 FLOOR = {"tomato": 14, "onion": 22, "banana": 28}      # sample Rs/kg
 STOCK_KG = {"tomato": 400, "onion": 300, "banana": 150}
@@ -48,7 +51,7 @@ llm = None
 if os.environ.get("GROQ_API_KEY"):
     try:
         from langchain_groq import ChatGroq
-        llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.2, max_retries=3)
+        llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0.2, max_retries=3)
     except Exception:
         llm = None
 
@@ -56,7 +59,7 @@ if os.environ.get("GROQ_API_KEY"):
 _faq = None
 try:
     import chromadb
-    _client = chromadb.PersistentClient(path="data/chroma")
+    _client = chromadb.PersistentClient(path=os.path.join(_DATA_DIR, "chroma"))
     _faq = _client.get_or_create_collection(name="mandimitra_facts")
     _faq.upsert(ids=list(FACTS.keys()), documents=list(FACTS.values()))
 except Exception:
@@ -76,7 +79,7 @@ def calculate_price(crop: str, qty: int, bid=None) -> dict:
                 "message": f"{qty} kg {crop} at Rs {target}/kg = Rs {target * qty} (sample price)."}
     if bid < floor:
         return {"ok": False, "target": target, "floor": floor,
-                "message": f"Rs {bid}/kg is below our floor of Rs {floor}/kg for {crop}. "
+                "message": f"Rs {bid}/kg is below the floor of Rs {floor}/kg for {crop}. "
                            "We cannot sell at that price — sorry, please check with the owner."}
     if bid >= target:
         return {"ok": True, "target": target, "floor": floor, "agreed": target,
@@ -92,15 +95,20 @@ def calculate_price(crop: str, qty: int, bid=None) -> dict:
                         + (" if you also take 20 kg onion at floor price." if bundle else "."))}
 
 
-def save_order(order: dict, path: str = "data/orders.csv") -> str:
+def save_order(order: dict, path: str = "") -> str:
     """Log an APPROVED order to Google Sheets, or to the local CSV fallback.
 
     Sheets needs SHEET_ID + GOOGLE_CREDENTIALS_JSON in the environment.
     The fallback is printed, not hidden, so a demo without Sheets still
     has an auditable record.
     """
+    path = path or os.path.join(_DATA_DIR, "orders.csv")
     sheet_id = os.environ.get("SHEET_ID")
     creds = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+    if creds and not os.path.isabs(creds) and not os.path.exists(creds):
+        repo_creds = os.path.join(os.path.dirname(_BASE_DIR), creds)
+        if os.path.exists(repo_creds):
+            creds = repo_creds
     if sheet_id and creds:
         try:
             import gspread
@@ -163,11 +171,12 @@ def send_invoice(order: dict, buyer_email: str = "") -> str:
             return f"Invoice sent by Gmail to {buyer_email}."
         except Exception as e:
             print(f"Gmail failed ({e}); saving the invoice locally instead.")
-    os.makedirs("data", exist_ok=True)
-    path = f"data/invoice-{order['buyer_name'].lower()}-{order['crop']}.txt"
+    os.makedirs(_DATA_DIR, exist_ok=True)
+    path = os.path.join(_DATA_DIR, f"invoice-{order['buyer_name'].lower()}-{order['crop']}.txt")
     with open(path, "w") as f:
         f.write(invoice)
-    return f"Invoice saved to {path} (Gmail not configured). Invoice text:\n{invoice}"
+    reason = "no buyer email provided" if (user and app_pw) else "Gmail not configured"
+    return f"Invoice saved to {path} ({reason}). Invoice text:\n{invoice}"
 
 
 # --- @tool wrappers ---
