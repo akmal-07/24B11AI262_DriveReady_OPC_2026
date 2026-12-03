@@ -1,0 +1,30 @@
+# Secrets — never commit these
+.env
+.env.*
+credentials.json
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# Local data / logs (generated at runtime, never committed)
+chroma_db/
+data/chroma/
+data/invoice-*.txt
+team.log
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
